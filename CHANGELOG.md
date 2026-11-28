@@ -5,6 +5,13 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [Unreleased]
+
+### Changed
+- `fetch_starting_grid`: ketika OpenF1 `starting_grid` belum terbit dan Ergast/Jolpica belum merilis hasil Qualifying round tersebut, fetcher kini fallback ke hasil Qualifying OpenF1 (`session_result` untuk sesi `Qualifying`) dengan `grid_source = 'qualifying_fallback'`. Tes: `tests/test_openf1_grid.py`.
+
+---
+
 ## [1.0.0] - 2026-11-18
 
 ### Added

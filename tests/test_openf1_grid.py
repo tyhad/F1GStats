@@ -41,12 +41,13 @@ DRIVERS = [
 NOT_FOUND = _resp(404, {"detail": "No results found."})
 
 
-def _openf1(sessions=None, grid=None, drivers=None):
+def _openf1(sessions=None, grid=None, drivers=None, session_result=None):
     """Pengganti requests.get: tiap endpoint menjawab sesuai argumen (objek Response atau exception)."""
     answers = {
         "sessions": _resp(200, SESSIONS) if sessions is None else sessions,
         "starting_grid": _resp(200, GRID) if grid is None else grid,
         "drivers": _resp(200, DRIVERS) if drivers is None else drivers,
+        "session_result": NOT_FOUND if session_result is None else session_result,
     }
 
     def fake_get(url, params=None, timeout=None):
@@ -216,3 +217,32 @@ def test_info_line_does_not_change_when_qualifying_is_also_missing(capsys):
     assert rows == []
     assert len(_lines(out, "OpenF1 has no grid")) == 1
     assert _lines(out, "[WARN]") == []
+
+
+def test_falls_back_to_openf1_qualifying_when_ergast_is_empty(capsys):
+    """Kalau OpenF1 starting_grid 404 dan Ergast belum merilis Q, pakai OpenF1 session_result Qualifying."""
+    quali_result = [
+        {"driver_number": 12, "position": 2},
+        {"driver_number": 1, "position": 1},
+        {"driver_number": 99, "position": None},  # belum punya posisi -> dilewati
+    ]
+    ergast = SimpleNamespace(get_qualifying_results=lambda **kw: SimpleNamespace(content=[]))
+    with patch.object(f.requests, "get", side_effect=_openf1(grid=NOT_FOUND, session_result=_resp(200, quali_result))):
+        rows = f.fetch_starting_grid(ergast, 2026, {18}, {18: "next"}, {18: "Singapore"})
+    out = capsys.readouterr().out
+    assert rows == [
+        {"round": 18, "round_relation": "next", "position": 1, "driver_name": "Max Verstappen", "driver_abbr": "VER", "team_name": "Red Bull Racing", "grid_source": "qualifying_fallback"},
+        {"round": 18, "round_relation": "next", "position": 2, "driver_name": "Kimi Antonelli", "driver_abbr": "ANT", "team_name": "Mercedes", "grid_source": "qualifying_fallback"},
+    ]
+    assert _lines(out, "[WARN]") == []
+    assert _lines(out, "Qualifying OpenF1")
+
+
+def test_openf1_qualifying_error_warns_without_crashing(capsys):
+    """Error dari OpenF1 session_result dicatat sebagai [WARN] dan mengembalikan list kosong."""
+    ergast = SimpleNamespace(get_qualifying_results=lambda **kw: SimpleNamespace(content=[]))
+    with patch.object(f.requests, "get", side_effect=_openf1(grid=NOT_FOUND, session_result=_resp(500, {}))):
+        rows = f.fetch_starting_grid(ergast, 2026, {18}, {18: "next"}, {18: "Singapore"})
+    out = capsys.readouterr().out
+    assert rows == []
+    assert _lines(out, "[WARN]")

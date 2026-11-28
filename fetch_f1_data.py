@@ -651,6 +651,28 @@ def _openf1_get(path: str, params: dict, timeout: int = 10) -> list:
     return data
 
 
+def _map_openf1_grid_rows(items: list, drivers: list, min_position: int = 0) -> list[dict]:
+    """Petakan daftar baris OpenF1 (`starting_grid` atau `session_result`) + `drivers` ke baris grid."""
+    drivers_by_number = {d.get("driver_number"): d for d in drivers if isinstance(d, dict)}
+
+    rows = []
+    for item in items:
+        driver = drivers_by_number.get(item.get("driver_number")) if isinstance(item, dict) else None
+        raw_pos = item.get("position") if isinstance(item, dict) else None
+        if not driver or raw_pos is None:
+            continue
+        pos = int(raw_pos)
+        if pos < min_position:
+            continue
+        rows.append({
+            "position": pos,
+            "driver_name": str(driver.get("full_name", "")).title(),
+            "driver_abbr": driver.get("name_acronym", ""),
+            "team_name": driver.get("team_name", ""),
+        })
+    return rows
+
+
 def fetch_openf1_starting_grid(season: int, location: str) -> OpenF1Grid:
     """
     Ambil starting grid ACTUAL (sudah termasuk grid penalty kalau ada) dari
@@ -706,23 +728,55 @@ def fetch_openf1_starting_grid(season: int, location: str) -> OpenF1Grid:
         print(f"  [WARN] OpenF1: gagal fetch drivers (session_key={session_key}): {exc}")
         return OpenF1Grid(None, GRID_FAILED)
 
-    drivers_by_number = {d.get("driver_number"): d for d in drivers if isinstance(d, dict)}
-
-    rows = []
-    for g in grid_rows:
-        driver = drivers_by_number.get(g.get("driver_number")) if isinstance(g, dict) else None
-        if not driver or g.get("position") is None:
-            continue
-        rows.append({
-            "position": int(g["position"]),
-            "driver_name": str(driver.get("full_name", "")).title(),
-            "driver_abbr": driver.get("name_acronym", ""),
-            "team_name": driver.get("team_name", ""),
-        })
-
+    rows = _map_openf1_grid_rows(grid_rows, drivers)
     if not rows:
         return OpenF1Grid(None, GRID_FAILED)
     return OpenF1Grid(rows, GRID_OK)
+
+
+def fetch_openf1_qualifying_grid(season: int, location: str) -> list[dict] | None:
+    """
+    Fallback urutan Qualifying dari OpenF1 (`session_result` untuk sesi Qualifying) saat
+    Ergast/Jolpica belum merilis hasil Qualifying round tersebut.
+    """
+    try:
+        sessions = _openf1_get("sessions", {
+            "year": season, "location": location, "session_name": "Qualifying",
+        })
+    except OpenF1NotFound:
+        return None
+    except Exception as exc:
+        print(f"  [WARN] OpenF1: gagal cari sesi Qualifying untuk lokasi '{location}' {season}: {exc}")
+        return None
+
+    if not sessions:
+        return None
+    try:
+        session_key = sessions[-1]["session_key"]
+    except (KeyError, TypeError) as exc:
+        print(f"  [WARN] OpenF1: jawaban sesi Qualifying untuk lokasi '{location}' {season} tidak terbaca: {exc!r}")
+        return None
+
+    try:
+        result_rows = _openf1_get("session_result", {"session_key": session_key})
+    except OpenF1NotFound:
+        return None
+    except Exception as exc:
+        print(f"  [WARN] OpenF1: gagal fetch session_result Qualifying (session_key={session_key}): {exc}")
+        return None
+
+    if not result_rows:
+        return None
+
+    try:
+        drivers = _openf1_get("drivers", {"session_key": session_key})
+    except Exception as exc:
+        print(f"  [WARN] OpenF1: gagal fetch drivers Qualifying (session_key={session_key}): {exc}")
+        return None
+
+    rows = _map_openf1_grid_rows(result_rows, drivers, min_position=1)
+    rows.sort(key=lambda r: r["position"])
+    return rows or None
 
 
 def fetch_starting_grid(ergast: Ergast, season: int, rounds_to_fetch: set[int],
@@ -732,10 +786,8 @@ def fetch_starting_grid(ergast: Ergast, season: int, rounds_to_fetch: set[int],
     Ambil starting grid untuk tiap round yang relevan (previous/now/next).
     Prioritas sumber data:
       1. OpenF1 starting grid ACTUAL (sudah termasuk grid penalty)
-      2. Fallback: hasil Qualifying dari Ergast (BELUM termasuk grid penalty
-         kalau ada -- cuma dipakai kalau OpenF1 belum punya data round ini,
-         mis. round terlalu jauh ke depan / baru saja terjadi & belum
-         ke-sync ke OpenF1).
+      2. Fallback: hasil Qualifying dari Ergast, atau kalau Ergast belum merilisnya,
+         hasil Qualifying OpenF1 (`session_result`), keduanya disimpan sebagai `qualifying_fallback`.
 
     Kolom `grid_source` disimpan per baris ('openf1' / 'qualifying_fallback')
     supaya kamu bisa cek round mana yang masih pakai fallback.
@@ -770,33 +822,46 @@ def fetch_starting_grid(ergast: Ergast, season: int, rounds_to_fetch: set[int],
         else:
             print(f"  [WARN] Round {round_no}: starting grid OpenF1 belum tersedia "
                   f"-> fallback ke hasil Qualifying (BELUM termasuk grid penalty kalau ada)")
+
+        ergast_rows = []
         try:
             resp = ergast.get_qualifying_results(season=season, round=round_no, limit=100)
+            if resp.content and not resp.content[0].empty:
+                for _, q in resp.content[0].iterrows():
+                    abbr = driver_abbr_from_row(q)
+                    given = str(q.get("givenName", ""))
+                    family = str(q.get("familyName", ""))
+                    team = str(q.get("constructorName", ""))
+                    ergast_rows.append({
+                        "round": round_no,
+                        "round_relation": round_relations.get(round_no),
+                        "position": int(q["position"]),
+                        "driver_name": f"{given} {family}".strip(),
+                        "driver_abbr": abbr,
+                        "team_name": team,
+                        "grid_source": "qualifying_fallback",
+                    })
         except Exception as exc:
             print(f"  [WARN] Gagal fetch qualifying round {round_no}: {exc}")
+
+        if ergast_rows:
+            rows.extend(ergast_rows)
             continue
 
-        if not resp.content:
-            continue
-
-        df = resp.content[0]
-        if df.empty:
-            continue
-
-        for _, q in df.iterrows():
-            abbr = driver_abbr_from_row(q)
-            given = str(q.get("givenName", ""))
-            family = str(q.get("familyName", ""))
-            team = str(q.get("constructorName", ""))
-            rows.append({
-                "round": round_no,
-                "round_relation": round_relations.get(round_no),
-                "position": int(q["position"]),
-                "driver_name": f"{given} {family}".strip(),
-                "driver_abbr": abbr,
-                "team_name": team,
-                "grid_source": "qualifying_fallback",
-            })
+        if location:
+            openf1_quali = fetch_openf1_qualifying_grid(season, location)
+            if openf1_quali:
+                print(f"  [INFO] Round {round_no}: memakai hasil Qualifying OpenF1 (Ergast belum tersedia)")
+                for row in openf1_quali:
+                    rows.append({
+                        "round": round_no,
+                        "round_relation": round_relations.get(round_no),
+                        "position": row["position"],
+                        "driver_name": row["driver_name"],
+                        "driver_abbr": row["driver_abbr"],
+                        "team_name": row["team_name"],
+                        "grid_source": "qualifying_fallback",
+                    })
     return rows
 
 
