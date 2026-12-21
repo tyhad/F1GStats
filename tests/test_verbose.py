@@ -1,8 +1,8 @@
 """Tes flag --verbose pada fetch_f1_data: default run tidak memunculkan [DEBUG], --verbose memunculkan."""
 from unittest.mock import patch
-import pytest
-from fastf1.ergast import Ergast
+
 import fetch_f1_data as f
+from jolpica import JolpicaClient
 from test_fetch_results_rows import _mrdata, _race, _result
 
 
@@ -28,32 +28,36 @@ def test_argparse_verbose_flag():
 
 
 def test_fetch_results_rows_default_prints_no_debug(capsys):
-    with patch.object(Ergast, "_get", return_value=_sample_payload()):
-        f.fetch_results_rows(Ergast(), 2026, "Race", verbose=False)
+    client = JolpicaClient(min_interval=0)
+    with patch.object(client, "_get", return_value=_sample_payload()):
+        f.fetch_results_rows(client, 2026, "Race", verbose=False)
 
     captured = capsys.readouterr()
     assert "[DEBUG]" not in captured.out
 
 
 def test_fetch_results_rows_verbose_prints_debug(capsys):
-    with patch.object(Ergast, "_get", return_value=_sample_payload()):
-        f.fetch_results_rows(Ergast(), 2026, "Race", verbose=True)
+    client = JolpicaClient(min_interval=0)
+    with patch.object(client, "_get", return_value=_sample_payload()):
+        f.fetch_results_rows(client, 2026, "Race", verbose=True)
 
     captured = capsys.readouterr()
     assert "[DEBUG]" in captured.out
 
 
 def test_fetch_qualifying_rows_default_prints_no_debug(capsys):
-    with patch.object(Ergast, "_get", return_value=_sample_quali_payload()):
-        f.fetch_qualifying_rows(Ergast(), 2026, verbose=False)
+    client = JolpicaClient(min_interval=0)
+    with patch.object(client, "_get", return_value=_sample_quali_payload()):
+        f.fetch_qualifying_rows(client, 2026, verbose=False)
 
     captured = capsys.readouterr()
     assert "[DEBUG]" not in captured.out
 
 
 def test_fetch_qualifying_rows_verbose_prints_debug(capsys):
-    with patch.object(Ergast, "_get", return_value=_sample_quali_payload()):
-        f.fetch_qualifying_rows(Ergast(), 2026, verbose=True)
+    client = JolpicaClient(min_interval=0)
+    with patch.object(client, "_get", return_value=_sample_quali_payload()):
+        f.fetch_qualifying_rows(client, 2026, verbose=True)
 
     captured = capsys.readouterr()
     assert "[DEBUG]" in captured.out

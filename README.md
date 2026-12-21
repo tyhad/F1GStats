@@ -8,11 +8,11 @@ CLI tool yang mengambil data musim **Formula 1** dari beberapa API publik dan me
 
 | Data | Sumber |
 |------|--------|
-| Jadwal sesi (FP1/2/3, Quali, Sprint, Race) | FastF1 |
+| Jadwal sesi (FP1/2/3, Quali, Sprint, Race) | Ergast / Jolpica |
 | Nama sirkuit resmi per ronde | Ergast / Jolpica |
 | WDC standing (+ podium & DNF/DNS) | Ergast / Jolpica |
 | WCC standing (+ podium & DNF/DNS) | Ergast / Jolpica |
-| Starting grid actual (post-penalty) | OpenF1 API |
+| Starting grid actual (post-penalty) | OpenF1 API (`Qualifying` session_key) |
 | Starting grid fallback (pre-penalty) | Ergast / Jolpica (Qualifying), atau OpenF1 (`session_result` Qualifying) |
 
 Script secara otomatis menentukan tiga round yang relevan berdasarkan waktu saat dijalankan:
@@ -215,7 +215,6 @@ Baris dengan `status = 'fail'` berarti run itu **tidak menulis** tabel data; dat
 
 | Sumber | URL |
 |--------|-----|
-| FastF1 | https://docs.fastf1.dev |
 | Ergast / Jolpica | https://jolpi.ca |
 | OpenF1 | https://openf1.org |
 
@@ -226,17 +225,23 @@ Baris dengan `status = 'fail'` berarti run itu **tidak menulis** tabel data; dat
 To the Flag is an unofficial fan project. It is not affiliated with, endorsed or sponsored by Formula 1, the FIA, Formula One Licensing B.V. or any team. F1, FORMULA 1 and related marks belong to their owners.
 
 The data comes from third-party sources, each under its own terms:
-- Jolpica F1 API (api.jolpi.ca), the community successor to the Ergast API: schedules, results and standings.
-- FastF1, a Python library: session data.
-- OpenF1: starting-grid information.
+- Jolpica F1 API (api.jolpi.ca), the community successor to the Ergast API: schedules, standings, and official results (via `jolpica.py` + `requests`).
+- OpenF1: starting-grid information and per-session timing data (`fetch_sessions.py`).
 
 Check each source's terms before reusing its data. What the owner checked is recorded in [`docs/DATA_TERMS.md`](https://github.com/tyhad/to-the-flag/blob/main/docs/DATA_TERMS.md) in the To the Flag repository.
 
 ---
 
-## Cache FastF1
+## Data sesi OpenF1 (`fetch_sessions.py`)
 
-Script secara otomatis membuat direktori `.fastf1_cache/` di folder project untuk menyimpan cache session FastF1. Direktori ini di-ignore oleh Git (lihat `.gitignore`) karena ukurannya bisa sangat besar.
+Untuk data lap-level per sesi (dipakai workspace *Weekend* di `to-the-flag`, terpisah dari `f1gstats.sqlite` agar `LiveOverlay Studio` tidak terpengaruh):
+
+```bash
+python fetch_sessions.py --season 2026 --output ./f1gstats-sessions.sqlite
+python fetch_sessions.py --season 2026 --round 21 --output ./f1gstats-sessions.sqlite
+```
+
+Opsi tambahan: `--session <type>`, `--force`, `--verbose`. Sesi yang sudah final (`is_final = 1`) dilewati otomatis pada run berikutnya. Skema, aturan validasi S1–S5, dan exit code (0/1/2) didokumentasikan di [`docs/SESSIONS_CONTRACT.md`](docs/SESSIONS_CONTRACT.md).
 
 ---
 

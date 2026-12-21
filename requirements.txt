@@ -1,10 +1,7 @@
-# Requirements – F1GStats
+# Requirements - F1GStats
 #
 # Install: pip install -r requirements.txt
 #
-# Versi berikut adalah versi yang dipakai saat development.
-# Untuk daftar lengkap seluruh transitive dependencies, jalankan:
-#   pip freeze > requirements-freeze.txt
+# Phase 11: library `fastf1` sudah dihapus; Jolpica dan OpenF1 dipanggil langsung via requests.
 
-fastf1==3.8.3
 requests==2.34.2

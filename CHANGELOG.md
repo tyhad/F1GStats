@@ -7,8 +7,16 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Phase 12 (G3): pipeline data sesi OpenF1 ke file SQLite terpisah `f1gstats-sessions.sqlite` (`openf1.py`, `sessions_validation.py`, `fetch_sessions.py`, kontrak `docs/SESSIONS_CONTRACT.md`, task doc `docs/PHASE_12.md`). Mencocokkan sesi jadwal Jolpica ↔ OpenF1 via `session_type` dan tanggal ±18 jam, skip inkremental untuk `is_final = 1`, validasi S1–S5, satu transaksi SQLite per sesi, exit code 0/1/2. Script packaging `f1gstats-sessions` ditambahkan di `pyproject.toml`. Tes offline: `tests/test_openf1_client.py`, `tests/test_sessions_validation.py`, `tests/test_fetch_sessions.py`.
+- Phase 11 (G2): klien REST murni `jolpica.py` (`requests` saja, dengan `User-Agent` eksplisit, pacing, retry backoff 429/5xx, dan pagination 100 baris otomatis) serta skrip verifikasi paritas `scripts/compare_db.py`. Tes baru: `tests/test_jolpica.py`. Dokumentasi: `docs/PHASE_11.md`.
+
 ### Changed
+- Phase 11 (G2): menghapus library `fastf1` dari `fetch_f1_data.py`, `requirements.txt`, dan `pyproject.toml` (tidak lagi membuat `.fastf1_cache`). Jadwal sesi, `schedule_full`, nama sirkuit, hasil Race/Sprint/Qualifying, dan standings kini diambil langsung melalui `JolpicaClient`. `driver_abbr_from_row` mendukung dict datar maupun format bersarang Jolpica. Seluruh tes offline tidak lagi bergantung pada `fastf1`/`pandas`/`numpy`.
 - `fetch_starting_grid`: ketika OpenF1 `starting_grid` belum terbit dan Ergast/Jolpica belum merilis hasil Qualifying round tersebut, fetcher kini fallback ke hasil Qualifying OpenF1 (`session_result` untuk sesi `Qualifying`) dengan `grid_source = 'qualifying_fallback'`. Tes: `tests/test_openf1_grid.py`.
+
+### Fixed
+- `fetch_openf1_starting_grid` kini mengambil `starting_grid` menggunakan `session_key` sesi **Qualifying** (bukan `Race`). Sebelumnya permintaan ke sesi `Race` selalu mendapat `404` yang dianggap "belum terbit", sehingga fetcher selalu fallback ke urutan Qualifying tanpa penalti. Pencocokan sesi OpenF1 untuk grid dan fallback Qualifying kini memakai tanggal `quali_start_utc` (toleransi ±18 jam) melalui helper `_find_openf1_qualifying_session_key`, sehingga tahan terhadap perbedaan ejaan `location`; baris grid difilter `position >= 1` dan diurutkan. Tes: `tests/test_openf1_grid.py`.
 
 ---
 
