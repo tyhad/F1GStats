@@ -31,7 +31,7 @@ import re
 import sqlite3
 import sys
 import unicodedata
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import NamedTuple
 
 import fastf1
@@ -673,41 +673,126 @@ def _map_openf1_grid_rows(items: list, drivers: list, min_position: int = 0) -> 
     return rows
 
 
-def fetch_openf1_starting_grid(season: int, location: str) -> OpenF1Grid:
+def _parse_iso_utc(raw: str | None) -> datetime | None:
+    """Parse ISO-8601 timestamp ke datetime UTC (aware). Tangani suffix 'Z' untuk Python 3.10."""
+    if not raw or not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _find_openf1_qualifying_session_key(
+    season: int,
+    location: str,
+    quali_start_utc: str | None = None,
+) -> tuple[int | None, str]:
+    """
+    Cari session_key untuk sesi Qualifying di OpenF1.
+
+    OpenF1 menyimpan `starting_grid` dan `session_result` kualifikasi di bawah
+    session_key sesi **Qualifying** (BUKAN sesi Race).
+    Jika `quali_start_utc` tersedia, pencocokan utama memakai selisih waktu
+    terdekat (<= 18 jam) agar tidak rapuh terhadap perbedaan ejaan `location`.
+    """
+    target_dt = _parse_iso_utc(quali_start_utc)
+    if target_dt is not None:
+        try:
+            sessions = _openf1_get("sessions", {
+                "year": season, "session_name": "Qualifying",
+            })
+        except OpenF1NotFound:
+            return None, GRID_NOT_PUBLISHED
+        except Exception as exc:
+            print(f"  [WARN] OpenF1: gagal cari sesi Qualifying {season}: {exc}")
+            return None, GRID_FAILED
+
+        if not sessions:
+            return None, GRID_NOT_PUBLISHED
+
+        has_dated = False
+        best_session = None
+        best_diff = None
+        max_diff = timedelta(hours=18)
+        for s in sessions:
+            if not isinstance(s, dict):
+                continue
+            dt = _parse_iso_utc(s.get("date_start"))
+            if dt is None:
+                continue
+            has_dated = True
+            diff = abs(dt - target_dt)
+            if diff <= max_diff and (best_diff is None or diff < best_diff):
+                best_diff = diff
+                best_session = s
+
+        if best_session is not None:
+            try:
+                return best_session["session_key"], GRID_OK
+            except (KeyError, TypeError) as exc:
+                print(f"  [WARN] OpenF1: jawaban sesi Qualifying untuk '{quali_start_utc}' tidak terbaca: {exc!r}")
+                return None, GRID_FAILED
+
+        if has_dated:
+            return None, GRID_NOT_PUBLISHED
+
+        if not location:
+            return None, GRID_FAILED
+
+    try:
+        sessions = _openf1_get("sessions", {
+            "year": season, "location": location, "session_name": "Qualifying",
+        })
+    except OpenF1NotFound:
+        return None, GRID_NOT_PUBLISHED
+    except Exception as exc:
+        print(f"  [WARN] OpenF1: gagal cari sesi Qualifying untuk lokasi '{location}' {season}: {exc}")
+        return None, GRID_FAILED
+
+    if not sessions:
+        return None, GRID_NOT_PUBLISHED
+    try:
+        session_key = sessions[-1]["session_key"]
+    except (KeyError, TypeError) as exc:
+        print(f"  [WARN] OpenF1: jawaban sesi Qualifying untuk lokasi '{location}' {season} tidak terbaca: {exc!r}")
+        return None, GRID_FAILED
+    return session_key, GRID_OK
+
+
+def fetch_openf1_starting_grid(
+    season: int,
+    location: str,
+    quali_start_utc: str | None = None,
+) -> OpenF1Grid:
     """
     Ambil starting grid ACTUAL (sudah termasuk grid penalty kalau ada) dari
-    OpenF1 API -- BUKAN raw hasil Qualifying. OpenF1 mempublikasikan data ini
-    setelah FIA mengumumkan starting grid resmi (setelah semua penalty
-    diputuskan, biasanya beberapa jam sebelum race) -- beda dengan Ergast
-    yang field "grid"-nya baru terisi SETELAH race selesai (karena itu bagian
-    dari race result, bukan data pre-race).
+    OpenF1 API -- BUKAN raw hasil Qualifying. OpenF1 menyimpan endpoint
+    `starting_grid` di bawah session_key sesi **Qualifying** (bukan Race), dan
+    memperbaruinya setelah FIA mengumumkan starting grid resmi.
 
     Status hasil:
       - GRID_OK: `rows` berisi grid.
-      - GRID_NOT_PUBLISHED: sesi race atau grid-nya belum ada di OpenF1 (404 atau daftar kosong; endpoint ini
+      - GRID_NOT_PUBLISHED: sesi Qualifying atau grid-nya belum ada di OpenF1 (404 atau daftar kosong; endpoint ini
         "sparse/beta"). Ini keadaan normal sebelum grid resmi terbit; tidak ada yang dicetak di sini.
       - GRID_FAILED: kegagalan sungguhan (timeout, error server, jawaban tak terbaca, data driver tak cocok);
         sebabnya dicetak sebagai [WARN] di sini.
 
     Caller WAJIB fallback ke Qualifying kalau `rows` None.
     """
-    try:
-        sessions = _openf1_get("sessions", {
-            "year": season, "location": location, "session_name": "Race",
-        })
-    except OpenF1NotFound:
-        return OpenF1Grid(None, GRID_NOT_PUBLISHED)
-    except Exception as exc:
-        print(f"  [WARN] OpenF1: gagal cari session untuk lokasi '{location}' {season}: {exc}")
-        return OpenF1Grid(None, GRID_FAILED)
-
-    if not sessions:
-        return OpenF1Grid(None, GRID_NOT_PUBLISHED)
-    try:
-        session_key = sessions[-1]["session_key"]
-    except (KeyError, TypeError) as exc:
-        print(f"  [WARN] OpenF1: jawaban session untuk lokasi '{location}' {season} tidak terbaca: {exc!r}")
-        return OpenF1Grid(None, GRID_FAILED)
+    session_key, status = _find_openf1_qualifying_session_key(
+        season, location, quali_start_utc=quali_start_utc
+    )
+    if session_key is None:
+        return OpenF1Grid(None, status)
 
     try:
         grid_rows = _openf1_get("starting_grid", {"session_key": session_key})
@@ -728,33 +813,26 @@ def fetch_openf1_starting_grid(season: int, location: str) -> OpenF1Grid:
         print(f"  [WARN] OpenF1: gagal fetch drivers (session_key={session_key}): {exc}")
         return OpenF1Grid(None, GRID_FAILED)
 
-    rows = _map_openf1_grid_rows(grid_rows, drivers)
+    rows = _map_openf1_grid_rows(grid_rows, drivers, min_position=1)
+    rows.sort(key=lambda r: r["position"])
     if not rows:
         return OpenF1Grid(None, GRID_FAILED)
     return OpenF1Grid(rows, GRID_OK)
 
 
-def fetch_openf1_qualifying_grid(season: int, location: str) -> list[dict] | None:
+def fetch_openf1_qualifying_grid(
+    season: int,
+    location: str,
+    quali_start_utc: str | None = None,
+) -> list[dict] | None:
     """
     Fallback urutan Qualifying dari OpenF1 (`session_result` untuk sesi Qualifying) saat
     Ergast/Jolpica belum merilis hasil Qualifying round tersebut.
     """
-    try:
-        sessions = _openf1_get("sessions", {
-            "year": season, "location": location, "session_name": "Qualifying",
-        })
-    except OpenF1NotFound:
-        return None
-    except Exception as exc:
-        print(f"  [WARN] OpenF1: gagal cari sesi Qualifying untuk lokasi '{location}' {season}: {exc}")
-        return None
-
-    if not sessions:
-        return None
-    try:
-        session_key = sessions[-1]["session_key"]
-    except (KeyError, TypeError) as exc:
-        print(f"  [WARN] OpenF1: jawaban sesi Qualifying untuk lokasi '{location}' {season} tidak terbaca: {exc!r}")
+    session_key, _ = _find_openf1_qualifying_session_key(
+        season, location, quali_start_utc=quali_start_utc
+    )
+    if session_key is None:
         return None
 
     try:
@@ -781,7 +859,8 @@ def fetch_openf1_qualifying_grid(season: int, location: str) -> list[dict] | Non
 
 def fetch_starting_grid(ergast: Ergast, season: int, rounds_to_fetch: set[int],
                          round_relations: dict[int, str],
-                         location_by_round: dict[int, str]) -> list[dict]:
+                         location_by_round: dict[int, str],
+                         quali_start_by_round: dict[int, str] | None = None) -> list[dict]:
     """
     Ambil starting grid untuk tiap round yang relevan (previous/now/next).
     Prioritas sumber data:
@@ -798,9 +877,15 @@ def fetch_starting_grid(ergast: Ergast, season: int, rounds_to_fetch: set[int],
     rows = []
     for round_no in sorted(rounds_to_fetch):
         location = location_by_round.get(round_no, "")
+        quali_start = (quali_start_by_round or {}).get(round_no)
+        has_lookup = bool(location or quali_start)
 
-        # Tanpa lokasi di schedule, OpenF1 tidak bisa ditanya: itu data yang kurang, jadi diperlakukan sebagai gagal.
-        grid = fetch_openf1_starting_grid(season, location) if location else OpenF1Grid(None, GRID_FAILED)
+        # Tanpa lokasi dan tanggal Qualifying, OpenF1 tidak bisa ditanya: diperlakukan sebagai gagal.
+        grid = (
+            fetch_openf1_starting_grid(season, location, quali_start_utc=quali_start)
+            if has_lookup
+            else OpenF1Grid(None, GRID_FAILED)
+        )
         if grid.rows:
             print(f"  [INFO] Round {round_no}: starting grid dari OpenF1 (actual, post-penalty)")
             for row in grid.rows:
@@ -848,8 +933,10 @@ def fetch_starting_grid(ergast: Ergast, season: int, rounds_to_fetch: set[int],
             rows.extend(ergast_rows)
             continue
 
-        if location:
-            openf1_quali = fetch_openf1_qualifying_grid(season, location)
+        if has_lookup:
+            openf1_quali = fetch_openf1_qualifying_grid(
+                season, location, quali_start_utc=quali_start
+            )
             if openf1_quali:
                 print(f"  [INFO] Round {round_no}: memakai hasil Qualifying OpenF1 (Ergast belum tersedia)")
                 for row in openf1_quali:
@@ -1241,8 +1328,14 @@ def main():
     print(f"      -> {len(constructor_rows)} constructor")
 
     print("[10/12] Fetch starting grid (OpenF1 actual, fallback Qualifying) round terkait ...")
+    quali_start_by_round = {
+        s["round"]: s["start_time_utc"]
+        for s in sessions
+        if s["session_type"] == "Qualifying"
+    }
     starting_grid_rows = fetch_starting_grid(
-        ergast, args.season, selected_rounds, round_relations, location_by_round
+        ergast, args.season, selected_rounds, round_relations, location_by_round,
+        quali_start_by_round=quali_start_by_round,
     )
     print(f"      -> {len(starting_grid_rows)} baris starting grid")
 

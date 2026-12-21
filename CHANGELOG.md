@@ -10,6 +10,9 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 - `fetch_starting_grid`: ketika OpenF1 `starting_grid` belum terbit dan Ergast/Jolpica belum merilis hasil Qualifying round tersebut, fetcher kini fallback ke hasil Qualifying OpenF1 (`session_result` untuk sesi `Qualifying`) dengan `grid_source = 'qualifying_fallback'`. Tes: `tests/test_openf1_grid.py`.
 
+### Fixed
+- `fetch_openf1_starting_grid` kini mengambil `starting_grid` menggunakan `session_key` sesi **Qualifying** (bukan `Race`). Sebelumnya permintaan ke sesi `Race` selalu mendapat `404` yang dianggap "belum terbit", sehingga fetcher selalu fallback ke urutan Qualifying tanpa penalti. Pencocokan sesi OpenF1 untuk grid dan fallback Qualifying kini memakai tanggal `quali_start_utc` (toleransi ±18 jam) melalui helper `_find_openf1_qualifying_session_key`, sehingga tahan terhadap perbedaan ejaan `location`; baris grid difilter `position >= 1` dan diurutkan. Tes: `tests/test_openf1_grid.py`.
+
 ---
 
 ## [1.0.0] - 2026-11-18

@@ -246,3 +246,141 @@ def test_openf1_qualifying_error_warns_without_crashing(capsys):
     out = capsys.readouterr().out
     assert rows == []
     assert _lines(out, "[WARN]")
+
+
+# ---------------------------------------------------------------------------
+# Phase G1: OpenF1 starting_grid pakai session_key Qualifying + pencocokan tanggal
+# ---------------------------------------------------------------------------
+
+def test_starting_grid_queries_qualifying_session_name():
+    """OpenF1 menyimpan starting_grid di bawah session_key sesi Qualifying (bukan Race)."""
+    calls = []
+
+    def recording_get(url, params=None, timeout=None):
+        endpoint = url.rsplit("/", 1)[1]
+        calls.append((endpoint, dict(params or {})))
+        return _openf1()(url, params=params, timeout=timeout)
+
+    with patch.object(f.requests, "get", side_effect=recording_get):
+        result = f.fetch_openf1_starting_grid(2026, "Yas Marina")
+
+    assert result.status == f.GRID_OK
+    session_calls = [p for ep, p in calls if ep == "sessions"]
+    assert session_calls == [{"year": 2026, "location": "Yas Marina", "session_name": "Qualifying"}]
+    assert all(p.get("session_name") != "Race" for _, p in calls)
+
+
+def test_starting_grid_matches_qualifying_by_date_ignoring_location_mismatch():
+    """Pencocokan via quali_start_utc tetap akurat walau ejaan location berbeda."""
+    dated_sessions = [
+        {"session_key": 11400, "location": "Mexico City", "date_start": "2026-10-31T21:00:00+00:00"},
+        {"session_key": 11408, "location": "São Paulo", "date_start": "2026-11-07T18:00:00+00:00"},
+        {"session_key": 11416, "location": "Las Vegas", "date_start": "2026-11-21T04:00:00+00:00"},
+    ]
+    calls = []
+
+    def fake_get(url, params=None, timeout=None):
+        endpoint = url.rsplit("/", 1)[1]
+        calls.append((endpoint, dict(params or {})))
+        if endpoint == "sessions":
+            return _resp(200, dated_sessions)
+        if endpoint == "starting_grid":
+            assert params == {"session_key": 11408}
+            return _resp(200, GRID)
+        if endpoint == "drivers":
+            assert params == {"session_key": 11408}
+            return _resp(200, DRIVERS)
+        return NOT_FOUND
+
+    with patch.object(f.requests, "get", side_effect=fake_get):
+        result = f.fetch_openf1_starting_grid(
+            2026, "Sao Paulo", quali_start_utc="2026-11-07T18:00:00Z"
+        )
+
+    assert result.status == f.GRID_OK
+    assert len(result.rows) == 2
+    assert calls[0] == ("sessions", {"year": 2026, "session_name": "Qualifying"})
+
+
+def test_starting_grid_date_not_yet_published_is_info_fallback(capsys):
+    """Jika sesi Qualifying target belum ada di daftar OpenF1 bertanggal -> GRID_NOT_PUBLISHED + [INFO]."""
+    dated_sessions = [
+        {"session_key": 11400, "location": "Mexico City", "date_start": "2026-10-31T21:00:00+00:00"},
+    ]
+    quali = pd.DataFrame([
+        {"position": 1, "givenName": "Max", "familyName": "Verstappen", "driverCode": "VER", "constructorName": "Red Bull"},
+        {"position": 2, "givenName": "Kimi", "familyName": "Antonelli", "driverCode": "ANT", "constructorName": "Mercedes"},
+    ])
+    ergast = SimpleNamespace(get_qualifying_results=lambda **kw: SimpleNamespace(content=[quali]))
+
+    with patch.object(f.requests, "get", side_effect=_openf1(sessions=_resp(200, dated_sessions))):
+        rows = f.fetch_starting_grid(
+            ergast, 2026, {18}, {18: "next"}, {18: "Singapore"},
+            quali_start_by_round={18: "2026-10-10T13:00:00Z"},
+        )
+    out = capsys.readouterr().out
+    assert rows == FALLBACK_ROWS
+    assert _lines(out, "[WARN]") == []
+    assert _lines(out, "OpenF1 has no grid for round 18 yet")
+
+
+def test_post_penalty_grid_sorted_and_filters_invalid_positions(capsys):
+    """Input tak berurutan + position None/0 difilter, urutan post-penalty dipertahankan."""
+    grid_payload = [
+        {"driver_number": 12, "position": 6},
+        {"driver_number": 1, "position": 1},
+        {"driver_number": 99, "position": None},
+        {"driver_number": 63, "position": 0},
+        {"driver_number": 63, "position": 2},
+    ]
+    drivers_payload = [
+        {"driver_number": 1, "full_name": "MAX VERSTAPPEN", "name_acronym": "VER", "team_name": "Red Bull Racing"},
+        {"driver_number": 12, "full_name": "KIMI ANTONELLI", "name_acronym": "ANT", "team_name": "Mercedes"},
+        {"driver_number": 63, "full_name": "GEORGE RUSSELL", "name_acronym": "RUS", "team_name": "Mercedes"},
+        {"driver_number": 99, "full_name": "TEST DRIVER", "name_acronym": "TST", "team_name": "Other"},
+    ]
+    ergast = SimpleNamespace(get_qualifying_results=lambda **kw: SimpleNamespace(content=[]))
+    with patch.object(
+        f.requests,
+        "get",
+        side_effect=_openf1(grid=_resp(200, grid_payload), drivers=_resp(200, drivers_payload)),
+    ):
+        rows = f.fetch_starting_grid(ergast, 2026, {21}, {21: "previous"}, {21: "Las Vegas"})
+
+    assert [(r["position"], r["driver_abbr"], r["grid_source"]) for r in rows] == [
+        (1, "VER", "openf1"),
+        (2, "RUS", "openf1"),
+        (6, "ANT", "openf1"),
+    ]
+    assert _lines(capsys.readouterr().out, "[WARN]") == []
+
+
+def test_openf1_qualifying_grid_matches_by_date():
+    """Fallback session_result Qualifying OpenF1 juga mencocokkan session_key via quali_start_utc."""
+    dated_sessions = [
+        {"session_key": 11408, "location": "São Paulo", "date_start": "2026-11-07T18:00:00+00:00"},
+        {"session_key": 11416, "location": "Las Vegas", "date_start": "2026-11-21T04:00:00+00:00"},
+    ]
+    quali_result = [
+        {"driver_number": 12, "position": 1},
+        {"driver_number": 1, "position": 2},
+    ]
+
+    def fake_get(url, params=None, timeout=None):
+        endpoint = url.rsplit("/", 1)[1]
+        if endpoint == "sessions":
+            return _resp(200, dated_sessions)
+        if endpoint == "session_result":
+            assert params == {"session_key": 11416}
+            return _resp(200, quali_result)
+        if endpoint == "drivers":
+            assert params == {"session_key": 11416}
+            return _resp(200, DRIVERS)
+        return NOT_FOUND
+
+    with patch.object(f.requests, "get", side_effect=fake_get):
+        rows = f.fetch_openf1_qualifying_grid(
+            2026, "Las Vegas", quali_start_utc="2026-11-21T04:00:00Z"
+        )
+
+    assert [(r["position"], r["driver_abbr"]) for r in rows] == [(1, "ANT"), (2, "VER")]
