@@ -7,7 +7,11 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Phase 11 (G2): klien REST murni `jolpica.py` (`requests` saja, dengan `User-Agent` eksplisit, pacing, retry backoff 429/5xx, dan pagination 100 baris otomatis) serta skrip verifikasi paritas `scripts/compare_db.py`. Tes baru: `tests/test_jolpica.py`. Dokumentasi: `docs/PHASE_11.md`.
+
 ### Changed
+- Phase 11 (G2): menghapus library `fastf1` dari `fetch_f1_data.py`, `requirements.txt`, dan `pyproject.toml` (tidak lagi membuat `.fastf1_cache`). Jadwal sesi, `schedule_full`, nama sirkuit, hasil Race/Sprint/Qualifying, dan standings kini diambil langsung melalui `JolpicaClient`. `driver_abbr_from_row` mendukung dict datar maupun format bersarang Jolpica. Seluruh tes offline tidak lagi bergantung pada `fastf1`/`pandas`/`numpy`.
 - `fetch_starting_grid`: ketika OpenF1 `starting_grid` belum terbit dan Ergast/Jolpica belum merilis hasil Qualifying round tersebut, fetcher kini fallback ke hasil Qualifying OpenF1 (`session_result` untuk sesi `Qualifying`) dengan `grid_source = 'qualifying_fallback'`. Tes: `tests/test_openf1_grid.py`.
 
 ### Fixed

@@ -1,7 +1,7 @@
 # AGENTS.md
 
 ## What this is
-F1GStats: Python fetcher for F1 data. It pulls from Ergast/Jolpica (via FastF1) and OpenF1,
+F1GStats: Python fetcher for F1 data. It pulls from Ergast/Jolpica (directly via `jolpica.py` + `requests`, no `fastf1` library) and OpenF1,
 validates the data, and writes `f1gstats.sqlite`. Two consumers read that file:
 - LiveOverlay Studio (existing tables; must not break)
 - To the Flag (new tables from Phase 0; separate repo, read-only)
@@ -20,7 +20,9 @@ If code and documents disagree, follow the documents and ask the owner.
 
 ## Layout
 - `fetch_f1_data.py`: fetching and writing (existing)
-- `validation.py`: pure checks, no network and no FastF1 import (new in Phase 0)
+- `jolpica.py`: minimal Jolpica/Ergast REST client (Phase 11, pure `requests`)
+- `validation.py`: pure checks, no network (Phase 0)
+- `scripts/compare_db.py`: row-by-row parity check for two `f1gstats.sqlite` files
 - `tests/`: pytest; fixtures only, never the network
 - `docs/`: contract and task list
 - `pyproject.toml`: packaging; every new module must be added to `py-modules`

@@ -4,13 +4,12 @@ Phase 8, Step 8: grid OpenF1 yang belum terbit adalah informasi, bukan peringata
 404 atau daftar kosong dari OpenF1 (sessions atau starting_grid) = grid resmi belum dipublikasikan -> satu baris
 [INFO], tanpa [WARN]. Kegagalan sungguhan (timeout, error server, jawaban tak terbaca) tetap [WARN].
 Perilaku dan data yang ditulis tidak berubah: grid tetap jatuh ke urutan Qualifying (`qualifying_fallback`).
-Semua tes offline: `requests.get` dan Ergast di-mock.
+Semua tes offline: `requests.get` dan JolpicaClient di-mock.
 """
 import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import pandas as pd
 import pytest
 import requests
 
@@ -59,15 +58,24 @@ def _openf1(sessions=None, grid=None, drivers=None, session_result=None):
     return fake_get
 
 
+def _jolpica_quali(rows):
+    return SimpleNamespace(
+        get_qualifying_results=lambda season, round_no=None: (
+            [{"QualifyingResults": rows}] if rows else [],
+            len(rows),
+        )
+    )
+
+
 def _run_fetch(fake_get, capsys, round_no=18, location="Singapore"):
-    """fetch_starting_grid untuk satu round, dengan Qualifying (fallback) dari Ergast palsu."""
-    quali = pd.DataFrame([
-        {"position": 1, "givenName": "Max", "familyName": "Verstappen", "driverCode": "VER", "constructorName": "Red Bull"},
-        {"position": 2, "givenName": "Kimi", "familyName": "Antonelli", "driverCode": "ANT", "constructorName": "Mercedes"},
-    ])
-    ergast = SimpleNamespace(get_qualifying_results=lambda **kw: SimpleNamespace(content=[quali]))
+    """fetch_starting_grid untuk satu round, dengan Qualifying (fallback) dari JolpicaClient palsu."""
+    quali_rows = [
+        {"position": "1", "Driver": {"givenName": "Max", "familyName": "Verstappen", "code": "VER"}, "Constructor": {"name": "Red Bull"}},
+        {"position": "2", "Driver": {"givenName": "Kimi", "familyName": "Antonelli", "code": "ANT"}, "Constructor": {"name": "Mercedes"}},
+    ]
+    client = _jolpica_quali(quali_rows)
     with patch.object(f.requests, "get", side_effect=fake_get):
-        rows = f.fetch_starting_grid(ergast, 2026, {round_no}, {round_no: "next"}, {round_no: location} if location else {})
+        rows = f.fetch_starting_grid(client, 2026, {round_no}, {round_no: "next"}, {round_no: location} if location else {})
     return rows, capsys.readouterr().out
 
 
@@ -100,10 +108,11 @@ def test_missing_grid_is_info_not_warn(label, fake, capsys):
 
 
 def test_info_line_names_the_round_and_appears_once_per_round(capsys):
-    quali = pd.DataFrame([{"position": 1, "givenName": "A", "familyName": "Bee", "driverCode": "BEE", "constructorName": "T"}])
-    ergast = SimpleNamespace(get_qualifying_results=lambda **kw: SimpleNamespace(content=[quali]))
+    client = _jolpica_quali([
+        {"position": "1", "Driver": {"givenName": "A", "familyName": "Bee", "code": "BEE"}, "Constructor": {"name": "T"}}
+    ])
     with patch.object(f.requests, "get", side_effect=_openf1(grid=NOT_FOUND)):
-        f.fetch_starting_grid(ergast, 2026, {17, 18}, {17: "now", 18: "next"}, {17: "Monza", 18: "Singapore"})
+        f.fetch_starting_grid(client, 2026, {17, 18}, {17: "now", 18: "next"}, {17: "Monza", 18: "Singapore"})
     out = capsys.readouterr().out
 
     info = _lines(out, "OpenF1 has no grid")
@@ -210,25 +219,25 @@ def test_openf1_get_other_http_errors_stay_http_errors():
 
 def test_info_line_does_not_change_when_qualifying_is_also_missing(capsys):
     """Kalau Qualifying juga belum ada, perilaku lama: tidak ada baris, tidak ada error; INFO tetap sekali."""
-    ergast = SimpleNamespace(get_qualifying_results=lambda **kw: SimpleNamespace(content=[]))
+    client = _jolpica_quali([])
     with patch.object(f.requests, "get", side_effect=_openf1(grid=NOT_FOUND)):
-        rows = f.fetch_starting_grid(ergast, 2026, {18}, {18: "next"}, {18: "Singapore"})
+        rows = f.fetch_starting_grid(client, 2026, {18}, {18: "next"}, {18: "Singapore"})
     out = capsys.readouterr().out
     assert rows == []
     assert len(_lines(out, "OpenF1 has no grid")) == 1
     assert _lines(out, "[WARN]") == []
 
 
-def test_falls_back_to_openf1_qualifying_when_ergast_is_empty(capsys):
-    """Kalau OpenF1 starting_grid 404 dan Ergast belum merilis Q, pakai OpenF1 session_result Qualifying."""
+def test_falls_back_to_openf1_qualifying_when_jolpica_is_empty(capsys):
+    """Kalau OpenF1 starting_grid 404 dan Jolpica belum merilis Q, pakai OpenF1 session_result Qualifying."""
     quali_result = [
         {"driver_number": 12, "position": 2},
         {"driver_number": 1, "position": 1},
         {"driver_number": 99, "position": None},  # belum punya posisi -> dilewati
     ]
-    ergast = SimpleNamespace(get_qualifying_results=lambda **kw: SimpleNamespace(content=[]))
+    client = _jolpica_quali([])
     with patch.object(f.requests, "get", side_effect=_openf1(grid=NOT_FOUND, session_result=_resp(200, quali_result))):
-        rows = f.fetch_starting_grid(ergast, 2026, {18}, {18: "next"}, {18: "Singapore"})
+        rows = f.fetch_starting_grid(client, 2026, {18}, {18: "next"}, {18: "Singapore"})
     out = capsys.readouterr().out
     assert rows == [
         {"round": 18, "round_relation": "next", "position": 1, "driver_name": "Max Verstappen", "driver_abbr": "VER", "team_name": "Red Bull Racing", "grid_source": "qualifying_fallback"},
@@ -240,9 +249,9 @@ def test_falls_back_to_openf1_qualifying_when_ergast_is_empty(capsys):
 
 def test_openf1_qualifying_error_warns_without_crashing(capsys):
     """Error dari OpenF1 session_result dicatat sebagai [WARN] dan mengembalikan list kosong."""
-    ergast = SimpleNamespace(get_qualifying_results=lambda **kw: SimpleNamespace(content=[]))
+    client = _jolpica_quali([])
     with patch.object(f.requests, "get", side_effect=_openf1(grid=NOT_FOUND, session_result=_resp(500, {}))):
-        rows = f.fetch_starting_grid(ergast, 2026, {18}, {18: "next"}, {18: "Singapore"})
+        rows = f.fetch_starting_grid(client, 2026, {18}, {18: "next"}, {18: "Singapore"})
     out = capsys.readouterr().out
     assert rows == []
     assert _lines(out, "[WARN]")
@@ -307,15 +316,14 @@ def test_starting_grid_date_not_yet_published_is_info_fallback(capsys):
     dated_sessions = [
         {"session_key": 11400, "location": "Mexico City", "date_start": "2026-10-31T21:00:00+00:00"},
     ]
-    quali = pd.DataFrame([
-        {"position": 1, "givenName": "Max", "familyName": "Verstappen", "driverCode": "VER", "constructorName": "Red Bull"},
-        {"position": 2, "givenName": "Kimi", "familyName": "Antonelli", "driverCode": "ANT", "constructorName": "Mercedes"},
+    client = _jolpica_quali([
+        {"position": "1", "Driver": {"givenName": "Max", "familyName": "Verstappen", "code": "VER"}, "Constructor": {"name": "Red Bull"}},
+        {"position": "2", "Driver": {"givenName": "Kimi", "familyName": "Antonelli", "code": "ANT"}, "Constructor": {"name": "Mercedes"}},
     ])
-    ergast = SimpleNamespace(get_qualifying_results=lambda **kw: SimpleNamespace(content=[quali]))
 
     with patch.object(f.requests, "get", side_effect=_openf1(sessions=_resp(200, dated_sessions))):
         rows = f.fetch_starting_grid(
-            ergast, 2026, {18}, {18: "next"}, {18: "Singapore"},
+            client, 2026, {18}, {18: "next"}, {18: "Singapore"},
             quali_start_by_round={18: "2026-10-10T13:00:00Z"},
         )
     out = capsys.readouterr().out
@@ -339,13 +347,13 @@ def test_post_penalty_grid_sorted_and_filters_invalid_positions(capsys):
         {"driver_number": 63, "full_name": "GEORGE RUSSELL", "name_acronym": "RUS", "team_name": "Mercedes"},
         {"driver_number": 99, "full_name": "TEST DRIVER", "name_acronym": "TST", "team_name": "Other"},
     ]
-    ergast = SimpleNamespace(get_qualifying_results=lambda **kw: SimpleNamespace(content=[]))
+    client = _jolpica_quali([])
     with patch.object(
         f.requests,
         "get",
         side_effect=_openf1(grid=_resp(200, grid_payload), drivers=_resp(200, drivers_payload)),
     ):
-        rows = f.fetch_starting_grid(ergast, 2026, {21}, {21: "previous"}, {21: "Las Vegas"})
+        rows = f.fetch_starting_grid(client, 2026, {21}, {21: "previous"}, {21: "Las Vegas"})
 
     assert [(r["position"], r["driver_abbr"], r["grid_source"]) for r in rows] == [
         (1, "VER", "openf1"),

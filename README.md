@@ -8,11 +8,11 @@ CLI tool yang mengambil data musim **Formula 1** dari beberapa API publik dan me
 
 | Data | Sumber |
 |------|--------|
-| Jadwal sesi (FP1/2/3, Quali, Sprint, Race) | FastF1 |
+| Jadwal sesi (FP1/2/3, Quali, Sprint, Race) | Ergast / Jolpica |
 | Nama sirkuit resmi per ronde | Ergast / Jolpica |
 | WDC standing (+ podium & DNF/DNS) | Ergast / Jolpica |
 | WCC standing (+ podium & DNF/DNS) | Ergast / Jolpica |
-| Starting grid actual (post-penalty) | OpenF1 API |
+| Starting grid actual (post-penalty) | OpenF1 API (`Qualifying` session_key) |
 | Starting grid fallback (pre-penalty) | Ergast / Jolpica (Qualifying), atau OpenF1 (`session_result` Qualifying) |
 
 Script secara otomatis menentukan tiga round yang relevan berdasarkan waktu saat dijalankan:

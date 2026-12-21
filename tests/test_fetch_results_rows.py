@@ -1,15 +1,16 @@
-"""Tes fetch_results_rows tanpa network: Ergast._get di-mock dengan JSON ala Jolpica."""
+"""Tes fetch_results_rows dan fetch_all_race_results tanpa network: JolpicaClient._get di-mock."""
 from unittest.mock import patch
 
 import pytest
-from fastf1.ergast import Ergast
 
 import fetch_f1_data as f
+from jolpica import JolpicaClient
 
 
-def _mrdata(races):
+def _mrdata(races, *, total=None, limit="100", offset="0"):
+    total_val = str(total if total is not None else sum(len(r.get("Results") or r.get("SprintResults") or r.get("QualifyingResults") or []) for r in races))
     return {"MRData": {
-        "xmlns": "", "series": "f1", "url": "x", "limit": "2000", "offset": "0", "total": "0",
+        "xmlns": "", "series": "f1", "url": "x", "limit": str(limit), "offset": str(offset), "total": total_val,
         "RaceTable": {"season": "2026", "Races": races},
     }}
 
@@ -36,8 +37,9 @@ def _race(rnd, key, results):
 
 
 def _fetch(payload, session):
-    with patch.object(Ergast, "_get", return_value=payload):
-        return f.fetch_results_rows(Ergast(), 2026, session)
+    client = JolpicaClient(min_interval=0)
+    with patch.object(client, "_get", return_value=payload):
+        return f.fetch_results_rows(client, 2026, session)
 
 
 def test_sprint_empty_returns_empty_list():
@@ -78,9 +80,10 @@ def test_sprint_points_sum_per_round():
 
 
 def test_sprint_network_error_is_not_swallowed():
-    with patch.object(Ergast, "_get", side_effect=RuntimeError("boom")):
+    client = JolpicaClient(min_interval=0)
+    with patch.object(client, "_get", side_effect=RuntimeError("boom")):
         with pytest.raises(RuntimeError):
-            f.fetch_results_rows(Ergast(), 2026, "Sprint")
+            f.fetch_results_rows(client, 2026, "Sprint")
 
 
 def test_race_uses_race_results_key():
@@ -91,23 +94,27 @@ def test_race_uses_race_results_key():
 
 def test_invalid_session_raises():
     with pytest.raises(ValueError):
-        f.fetch_results_rows(Ergast(), 2026, "Qualifying")
+        f.fetch_results_rows(JolpicaClient(min_interval=0), 2026, "Qualifying")
 
 
 def _paged_server(rounds, key, max_limit=100):
     """Meniru Jolpica: limit dipotong ke max_limit, hasil dipotong per offset (bisa di tengah round)."""
     flat = [(rnd, res) for rnd, results in rounds for res in results]
 
-    def _get(url, params):
+    def _get(path, params=None):
+        params = params or {}
         limit = min(int(params.get("limit") or 30), max_limit)
         offset = int(params.get("offset") or 0)
         chunk = flat[offset:offset + limit]
         grouped = {}
         for rnd, res in chunk:
             grouped.setdefault(rnd, []).append(res)
-        payload = _mrdata([_race(r, key, rs) for r, rs in grouped.items()])
-        payload["MRData"].update({"limit": str(limit), "offset": str(offset), "total": str(len(flat))})
-        return payload
+        return _mrdata(
+            [_race(r, key, rs) for r, rs in grouped.items()],
+            total=len(flat),
+            limit=limit,
+            offset=offset,
+        )
 
     return _get
 
@@ -116,8 +123,9 @@ def test_pagination_collects_all_rows_even_when_round_is_split():
     # 6 round x 22 driver = 132 baris -> halaman 1 (100) berhenti di tengah round 5
     codes = [f"{chr(65 + i // 5)}{chr(65 + i % 5)}{chr(65 + i % 3)}" for i in range(22)]
     rounds = [(rnd, [_result(i + 1, codes[i], 0) for i in range(22)]) for rnd in range(1, 7)]
-    with patch.object(Ergast, "_get", side_effect=_paged_server(rounds, "Results")):
-        rows = f.fetch_results_rows(Ergast(), 2026, "Race")
+    client = JolpicaClient(min_interval=0)
+    with patch.object(client, "_get", side_effect=_paged_server(rounds, "Results")):
+        rows = f.fetch_results_rows(client, 2026, "Race")
 
     assert len(rows) == 132
     per_round = {}
@@ -130,7 +138,6 @@ def test_pagination_collects_all_rows_even_when_round_is_split():
 
 def test_fetch_all_race_results_counts_across_pages():
     # 6 round x 22 driver = 132 baris -> halaman 1 (100 baris) berhenti di tengah round 5.
-    # Driver AAA selalu P1 (podium), BBB selalu P22 dan DNF ("R"), sisanya P2..P21.
     def grid(rnd):
         rows = [_result(1, "AAA", 25, team="Alpha")]
         for pos in range(2, 22):
@@ -139,14 +146,14 @@ def test_fetch_all_race_results_counts_across_pages():
         return rows
 
     rounds = [(rnd, grid(rnd)) for rnd in range(1, 7)]
-    with patch.object(Ergast, "_get", side_effect=_paged_server(rounds, "Results")):
-        driver_stats, constructor_stats = f.fetch_all_race_results(Ergast(), 2026)
+    client = JolpicaClient(min_interval=0)
+    with patch.object(client, "_get", side_effect=_paged_server(rounds, "Results")):
+        driver_stats, constructor_stats = f.fetch_all_race_results(client, 2026)
 
     assert driver_stats["AAA"] == {"podiums": 6, "dnf_dns": 0}
     assert driver_stats["BBB"] == {"podiums": 0, "dnf_dns": 6}
-    assert driver_stats["D02"] == {"podiums": 6, "dnf_dns": 0}   # P2 tiap round
-    assert driver_stats["D03"] == {"podiums": 6, "dnf_dns": 0}   # P3 tiap round
+    assert driver_stats["D02"] == {"podiums": 6, "dnf_dns": 0}
+    assert driver_stats["D03"] == {"podiums": 6, "dnf_dns": 0}
     assert driver_stats["D04"] == {"podiums": 0, "dnf_dns": 0}
-    # konstruktor: Alpha 6 podium (P1); Beta 12 podium (P2+P3) dan 6 DNF
     assert constructor_stats["Alpha"] == {"podiums": 6, "dnf_dns": 0}
     assert constructor_stats["Beta"] == {"podiums": 12, "dnf_dns": 6}

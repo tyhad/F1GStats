@@ -36,9 +36,7 @@ def patched_main(monkeypatch, tmp_path):
         return _rows(state["n_rounds"])[0] if session == "Race" else []
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(f.fastf1, "get_event_schedule", lambda *a, **k: [])
-    monkeypatch.setattr(f.fastf1.Cache, "enable_cache", lambda *a, **k: None)
-    monkeypatch.setattr(f, "Ergast", lambda *a, **k: object())
+    monkeypatch.setattr(f, "JolpicaClient", lambda *a, **k: type("FakeClient", (), {"get_schedule": lambda self, season: []})())
     monkeypatch.setattr(f, "fetch_circuit_names", lambda *a, **k: {})
     monkeypatch.setattr(f, "fetch_sessions", lambda *a, **k: ([], {}, set(), {}))
     monkeypatch.setattr(f, "build_schedule_full", lambda *a, **k: _rows(state["n_rounds"])[3])

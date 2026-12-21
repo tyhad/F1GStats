@@ -1,10 +1,10 @@
-"""Tes fetch_qualifying_rows tanpa network: Ergast._get di-mock (JSON ala Jolpica, batas 100 baris)."""
+"""Tes fetch_qualifying_rows tanpa network: JolpicaClient._get di-mock (JSON ala Jolpica, batas 100 baris)."""
 from unittest.mock import patch
 
 import pytest
-from fastf1.ergast import Ergast
 
 import fetch_f1_data as f
+from jolpica import JolpicaClient
 from test_fetch_results_rows import _mrdata, _paged_server, _race
 
 
@@ -20,8 +20,9 @@ def _q_result(pos, code, *, q1="1:20.000", q2="1:19.500", q3="1:19.000"):
 
 
 def _fetch(payload):
-    with patch.object(Ergast, "_get", return_value=payload):
-        return f.fetch_qualifying_rows(Ergast(), 2026)
+    client = JolpicaClient(min_interval=0)
+    with patch.object(client, "_get", return_value=payload):
+        return f.fetch_qualifying_rows(client, 2026)
 
 
 def test_empty_season_returns_empty_list():
@@ -52,8 +53,9 @@ def test_driver_without_q2_q3_still_has_position():
 def test_pagination_collects_all_rows_even_when_round_is_split():
     codes = [f"{chr(65 + i // 5)}{chr(65 + i % 5)}{chr(65 + i % 3)}" for i in range(22)]
     rounds = [(rnd, [_q_result(i + 1, codes[i]) for i in range(22)]) for rnd in range(1, 7)]  # 132 baris
-    with patch.object(Ergast, "_get", side_effect=_paged_server(rounds, "QualifyingResults")):
-        rows = f.fetch_qualifying_rows(Ergast(), 2026)
+    client = JolpicaClient(min_interval=0)
+    with patch.object(client, "_get", side_effect=_paged_server(rounds, "QualifyingResults")):
+        rows = f.fetch_qualifying_rows(client, 2026)
     assert len(rows) == 132
     assert len({(r["round"], r["driver_abbr"]) for r in rows}) == 132  # tidak ada duplikat PK
     per_round = {}
@@ -63,6 +65,7 @@ def test_pagination_collects_all_rows_even_when_round_is_split():
 
 
 def test_network_error_is_not_swallowed():
-    with patch.object(Ergast, "_get", side_effect=RuntimeError("boom")):
+    client = JolpicaClient(min_interval=0)
+    with patch.object(client, "_get", side_effect=RuntimeError("boom")):
         with pytest.raises(RuntimeError):
-            f.fetch_qualifying_rows(Ergast(), 2026)
+            f.fetch_qualifying_rows(client, 2026)
