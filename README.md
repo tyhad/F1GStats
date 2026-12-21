@@ -215,7 +215,6 @@ Baris dengan `status = 'fail'` berarti run itu **tidak menulis** tabel data; dat
 
 | Sumber | URL |
 |--------|-----|
-| FastF1 | https://docs.fastf1.dev |
 | Ergast / Jolpica | https://jolpi.ca |
 | OpenF1 | https://openf1.org |
 
@@ -226,8 +225,7 @@ Baris dengan `status = 'fail'` berarti run itu **tidak menulis** tabel data; dat
 To the Flag is an unofficial fan project. It is not affiliated with, endorsed or sponsored by Formula 1, the FIA, Formula One Licensing B.V. or any team. F1, FORMULA 1 and related marks belong to their owners.
 
 The data comes from third-party sources, each under its own terms:
-- Jolpica F1 API (api.jolpi.ca), the community successor to the Ergast API: schedules, results and standings.
-- Jolpica (Ergast-compatible): schedule, standings, and official results (via `jolpica.py` + `requests`).
+- Jolpica F1 API (api.jolpi.ca), the community successor to the Ergast API: schedules, standings, and official results (via `jolpica.py` + `requests`).
 - OpenF1: starting-grid information and per-session timing data (`fetch_sessions.py`).
 
 Check each source's terms before reusing its data. What the owner checked is recorded in [`docs/DATA_TERMS.md`](https://github.com/tyhad/to-the-flag/blob/main/docs/DATA_TERMS.md) in the To the Flag repository.
