@@ -227,16 +227,23 @@ To the Flag is an unofficial fan project. It is not affiliated with, endorsed or
 
 The data comes from third-party sources, each under its own terms:
 - Jolpica F1 API (api.jolpi.ca), the community successor to the Ergast API: schedules, results and standings.
-- FastF1, a Python library: session data.
-- OpenF1: starting-grid information.
+- Jolpica (Ergast-compatible): schedule, standings, and official results (via `jolpica.py` + `requests`).
+- OpenF1: starting-grid information and per-session timing data (`fetch_sessions.py`).
 
 Check each source's terms before reusing its data. What the owner checked is recorded in [`docs/DATA_TERMS.md`](https://github.com/tyhad/to-the-flag/blob/main/docs/DATA_TERMS.md) in the To the Flag repository.
 
 ---
 
-## Cache FastF1
+## Data sesi OpenF1 (`fetch_sessions.py`)
 
-Script secara otomatis membuat direktori `.fastf1_cache/` di folder project untuk menyimpan cache session FastF1. Direktori ini di-ignore oleh Git (lihat `.gitignore`) karena ukurannya bisa sangat besar.
+Untuk data lap-level per sesi (dipakai workspace *Weekend* di `to-the-flag`, terpisah dari `f1gstats.sqlite` agar `LiveOverlay Studio` tidak terpengaruh):
+
+```bash
+python fetch_sessions.py --season 2026 --output ./f1gstats-sessions.sqlite
+python fetch_sessions.py --season 2026 --round 21 --output ./f1gstats-sessions.sqlite
+```
+
+Opsi tambahan: `--session <type>`, `--force`, `--verbose`. Sesi yang sudah final (`is_final = 1`) dilewati otomatis pada run berikutnya. Skema, aturan validasi S1–S5, dan exit code (0/1/2) didokumentasikan di [`docs/SESSIONS_CONTRACT.md`](docs/SESSIONS_CONTRACT.md).
 
 ---
 

@@ -19,12 +19,15 @@ validates the data, and writes `f1gstats.sqlite`. Two consumers read that file:
 If code and documents disagree, follow the documents and ask the owner.
 
 ## Layout
-- `fetch_f1_data.py`: fetching and writing (existing)
+- `fetch_f1_data.py`: fetching and writing `f1gstats.sqlite` (existing)
+- `fetch_sessions.py`: fetching and writing `f1gstats-sessions.sqlite` (Phase 12, incremental, per-session transaction)
 - `jolpica.py`: minimal Jolpica/Ergast REST client (Phase 11, pure `requests`)
-- `validation.py`: pure checks, no network (Phase 0)
+- `openf1.py`: minimal OpenF1 REST client (Phase 12, pacing + retry + 404/401/403 distinction)
+- `validation.py`: pure checks V1–V6 for `f1gstats.sqlite`, no network (Phase 0)
+- `sessions_validation.py`: pure checks S1–S5 for `f1gstats-sessions.sqlite`, no network (Phase 12)
 - `scripts/compare_db.py`: row-by-row parity check for two `f1gstats.sqlite` files
 - `tests/`: pytest; fixtures only, never the network
-- `docs/`: contract and task list
+- `docs/`: contracts (`DATA_CONTRACT.md`, `SESSIONS_CONTRACT.md`) and task lists
 - `pyproject.toml`: packaging; every new module must be added to `py-modules`
 - `CHANGELOG.md`, `README.md`: keep in sync with behavior changes
 

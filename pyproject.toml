@@ -19,6 +19,7 @@ Issues = "https://github.com/tyhad/F1GStats/issues"
 
 [project.scripts]
 f1gstats = "fetch_f1_data:main"
+f1gstats-sessions = "fetch_sessions:main"
 
 [tool.setuptools]
-py-modules = ["fetch_f1_data", "validation", "jolpica"]
+py-modules = ["fetch_f1_data", "validation", "jolpica", "openf1", "fetch_sessions", "sessions_validation"]
